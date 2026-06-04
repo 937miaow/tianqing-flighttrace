@@ -1,0 +1,43 @@
+# 核心数据处理
+pandas>=1.5.0
+numpy>=1.21.0
+
+# 机器学习
+lightgbm>=3.3.0
+scikit-learn>=1.1.0
+joblib>=1.2.0
+
+# 时间处理
+pytz>=2022.1
+
+# 数据可视化
+matplotlib>=3.5.0
+seaborn>=0.11.0
+plotly>=5.10.0
+
+# 进度条
+tqdm>=4.64.0
+
+# 配置文件处理
+pyyaml>=6.0
+
+# 日志
+loguru>=0.6.0
+
+# 数值计算
+scipy>=1.9.0
+
+# 并行计算
+multiprocessing-logging>=0.3.0
+
+# 测试
+pytest>=7.0.0
+pytest-cov>=3.0.0
+
+# 代码质量
+black>=22.0.0
+flake8>=4.0.0
+
+# 文档
+sphinx>=4.5.0
+sphinx-rtd-theme>=1.0.0

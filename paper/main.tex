@@ -1,0 +1,610 @@
+\documentclass[11pt]{article}
+
+% ACL style hard-codes acl_natbib.bst.  This portfolio version keeps the ACL
+% page layout, but uses citation-order numeric references to fix the original
+% manual numbering issue where reference 53 is cited in the main text.
+\let\PortfolioOriginalBibliographystyle\bibliographystyle
+\renewcommand{\bibliographystyle}[1]{}
+\usepackage[final]{style/acl}
+\let\bibliographystyle\PortfolioOriginalBibliographystyle
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+
+\IfFontExistsTF{Noto Serif CJK SC}
+  {\setCJKmainfont{Noto Serif CJK SC}}
+  {\IfFontExistsTF{SimSun}
+    {\setCJKmainfont{SimSun}}
+    {\setCJKmainfont{FandolSong-Regular}}}
+
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip = 0pt plus 1pt
+
+\graphicspath{{figures/}}
+\setcitestyle{numbers,square,comma,sort&compress}
+\bibliographystyle{unsrtnat}
+
+\newcommand{\icode}[1]{\texttt{#1}}
+\newcommand{\airport}[1]{\texttt{#1}}
+\newcommand{\indicator}{\mathbb{I}}
+\newcommand{\sep}{\Delta_{\mathrm{sep}}}
+
+\title{天擎$\cdot$航迹：气象融合驱动的航班态势智能推演与多资源协同恢复系统}
+
+\author{
+董占浩\textsuperscript{1\dag}\quad
+黄海桦\textsuperscript{1\dag}\quad
+李俊坚\textsuperscript{1\dag}\quad
+梁琼尹\textsuperscript{2\dag}\\
+蓝子童\textsuperscript{2\dag}\quad
+王紫凡\textsuperscript{2\dag}\quad
+李双印\textsuperscript{1*}\\
+\textsuperscript{1}华南师范大学计算机学院\\
+\textsuperscript{2}华南师范大学人工智能学院\\
+\small \textsuperscript{\dag}共同第一作者 \quad \textsuperscript{*}指导老师
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+本文提出一个用于航空公司运营管理的一体化、多阶段框架，旨在增强态势感知能力并实现航班中断后的智能恢复。由恶劣天气、空中交通管制等因素引发的航班中断，不仅给航空公司带来巨大的经济损失，也严重影响旅客出行体验。传统运营管理方法通常孤立地处理流量预测与恢复决策，未能有效捕捉中断事件在航空网络中的传播效应。为克服此局限，本框架集成三个协同工作的核心组件：（1）一个高性能机场流量预测模型，该模型采用 LightGBM 架构，并创新性地引入时空网络流特征，以高精度预测小时级进出港流量；（2）一个基于离散事件仿真的运行态势推演引擎，它利用流量预测结果推演未来运行状态，并主动识别潜在拥堵风险；（3）一个可扩展的混合整数线性规划（MILP）模型，用于在航班中断期间优化跑道调度，以最小化总延误时间。我们采用某大型航空公司的真实运行数据对该框架进行了验证。实验结果表明，流量预测模型对总流量的平均偏差率为 8.71\%，达到行业基准要求。特征重要性分析证实了网络流特征具有显著预测能力。案例研究表明，恢复模型能够在计算可行的时间内生成优化且可行的航班调度方案。本研究为航空公司提供了一个实用、科学且具有创新性的决策支持系统，对提升航空运营效率与韧性具有应用价值。
+\end{abstract}
+
+\section{引言}
+
+\subsection{航班中断管理的普遍性挑战}
+
+航班运营是一个高度复杂且紧密耦合的系统，极易受到恶劣天气、空中交通管制（Air Traffic Control, ATC）限制、飞机机械故障等多种不确定性因素干扰\citep{ref01CompetitionPlan}。这些干扰事件即航班中断，往往导致航班延误与取消。其影响并非局限于单个航班或机场，而是会通过航空运输网络的内在关联性产生涟漪效应，迅速扩散至整个系统，造成大面积运行紊乱\citep{ref02Su2021ADM,ref03Mayer2003Network}。航班中断每年给全球航空公司造成显著直接经济损失，同时因旅客行程受阻导致的服务满意度下降和品牌声誉损害也难以估量\citep{ref02Su2021ADM,ref14Hassan2021ADM}。
+
+随着全球航空运输需求持续增长，机场和空域容量趋于饱和，航空系统变得愈发脆弱，中断事件的频率和影响范围也随之增加\citep{ref04Kammoun2020Rescheduling,ref06Verma2024ATFMReview}。在这一背景下，传统依赖人工经验的被动式恢复手段难以满足运行控制中心的实时决策需求。航空公司迫切需要一套科学、高效的决策支持系统，以实现对未来运行态势的精准预判，并在中断发生时快速形成协同恢复方案。
+
+\subsection{现有技术与研究空白}
+
+针对航班中断管理（Airline Disruption Management, ADM）问题，学术界和工业界主要从两个方向开展研究。
+
+第一，航班延误与机场流量预测。机器学习技术被广泛应用于航班延误和机场流量预测。现有研究多采用随机森林、神经网络和梯度提升机等模型，利用历史航班数据和气象信息进行预测\citep{ref07Sun2025DelayReview,ref08Jha2024Hybrid,ref09Sternberg2017Review,ref10Lu2021GBM}。然而，这些模型普遍存在一个局限：它们主要依赖本地化特征，例如单个机场天气、一天中的时段和航班自身属性。这在一定程度上忽略了现代航空运输系统的核心特征，即网络效应。航班延误传播本质上是一个网络现象，一个枢纽机场拥堵会影响与其相连的众多航线和机场\citep{ref03Mayer2003Network,ref11IATA2011Network}。因此，缺乏网络关联性建模的预测模型，其准确性和系统性风险预警能力会受到限制。
+
+第二，中断恢复优化。运筹学为航班中断恢复提供了强大的理论工具。经典方法通常将复杂恢复问题分解为飞机路径恢复、机组恢复和旅客行程恢复等子问题，并按顺序求解\citep{ref02Su2021ADM,ref12Xu2024Scheduling}。这种分解降低了求解难度，但忽略各资源间强耦合关系，容易导致次优甚至不可行的全局方案。近年来，一体化恢复模型成为研究热点，旨在协同优化飞机、机组和旅客资源\citep{ref14Hassan2021ADM,ref15Papadakos2004IntegratedA,ref16Xu2023DRO}。然而，这些模型通常规模庞大、计算复杂度高，难以满足实际运营中对准实时决策的要求。
+
+现有研究中，预测与恢复之间仍存在明显鸿沟。预测模型往往止步于提供延误概率或流量数值，未能将其转化为对未来运行态势的直观推演；恢复模型通常在中断发生后才启动，缺乏基于前瞻预测的主动干预能力。
+
+\subsection{本文贡献：预测与恢复一体化框架}
+
+为弥合上述研究空白，本文提出一个将预测、推演与恢复无缝集成的一体化框架。该框架的设计理念与数字孪生（Digital Twin）概念相呼应：通过数据驱动的虚拟映射持续镜像物理系统状态，并进行模拟、分析与优化。在本框架中，流量预测模型充当数据引擎，为虚拟运行世界提供未来交通压力输入；态势推演模块扮演仿真引擎，模拟交通压力对航班运行的影响并支持 what-if 分析\citep{ref17Simio2024DES,ref18Lee2003SimairA}；协同恢复模型则构成决策引擎，根据仿真推演出的问题生成优化干预策略，从而形成从洞察到行动的闭环。
+
+本文贡献可概括为三点。
+
+\begin{itemize}
+  \item \textbf{网络感知的流量预测模型。} 构建双模型 LightGBM 预测架构，设计时空网络流特征（上游与下游特征），捕捉延误在航空网络中的传播动态，实现机场小时级流量预测。
+  \item \textbf{可扩展的跑道恢复优化模型。} 建立用于跑道起飞调度的 MILP 模型，并结合动态约束生成、分批求解和大-M 收紧等工程策略，在保证解质量的同时控制计算规模。
+  \item \textbf{一体化决策支持流程。} 将预测、仿真和优化整合为连贯流程，把原始多源异构数据转化为对航空公司运行控制中心（AOCC）具有直接指导意义的调度建议。
+\end{itemize}
+
+\section{数据驱动的机场交通流量预测}
+
+精准的流量预测是主动式航班运行管理的前提。本章阐述如何融合多源数据，并构建能够感知网络效应的预测模型。
+
+\subsection{多源数据融合与预处理}
+
+本研究的数据基础源于三类异构数据源：某大型航空公司的历史航班运行数据、全球气象报文（METAR/TAF）以及特定机场的气象雷达图像\citep{ref01CompetitionPlan}。为使这些数据能够被机器学习模型有效利用，我们设计并实施了一套预处理流程。
+
+\paragraph{气象报文数据处理}
+我们收集覆盖全球 4017 个站点的约 561 万条 METAR（航空例行天气报告）和 TAF（机场天气预报）报文。遵循民航气象报文规范，利用正则表达式解析报文，提取风向风速、能见度、云层信息和天气现象等结构化字段。
+
+实况报文数据维度包括风向、风速、阵风、能见度、跑道视程原始数据、天气现象、温度、露点、气压，以及 0--4 层云组数据（云量、云高、云状）。其中三个关键处理如下。
+
+\begin{enumerate}
+  \item \textbf{风向风速数据。} 将风向角度（直北方向为 $0^\circ$，顺时针）转化为弧度制：
+  \begin{equation}
+    \mathrm{wind\_rad} = \mathrm{wind\_deg} \times \frac{\pi}{180}.
+  \end{equation}
+  \item \textbf{能见度数据。} 对能见度进行归一化：
+  \begin{equation}
+    z =
+    \begin{cases}
+      1.0, & x \ge 9999,\\
+      x / 10000, & x < 9999,
+    \end{cases}
+  \end{equation}
+  其中 $x$ 表示能见度数值（米），$z$ 表示归一化后的能见度。
+  \item \textbf{云组数据编码。} 将云量代码转化为类型数值：SKC 为 0，FEW 为 1，SCT 为 3，BKN 为 6，OVC 为 8。
+\end{enumerate}
+
+\paragraph{雷达图像处理}
+原始雷达图像包含地图背景和视觉标记，非气象信息会干扰特征提取。为此，我们开发三步处理管线。第一步，采用图像差分进行背景移除：生成纯净背景基图，逐像素对比雷达图与基图的 RGB 值，将背景部分统一为单一颜色，从而凸显雷达回波。第二步，将雷达回波 RGB 值依据标准回波强度（dBZ）色标映射为数值灰度值。具体地，将 5 dBZ 映射为灰度 140，75 dBZ 映射为 0，并在线性区间内插值：
+\begin{equation}
+  g = 140 - (c - 5) \times 2,
+\end{equation}
+其中 $c$ 为雷达回波因子，$g$ 为灰度值。第三步，由于机场半径标识、航路标识线等遮挡导致局部数据缺失，我们采用局部中值滤波与全局高斯滤波结合的方法进行插值修复。
+
+设遮挡掩膜为 $\mathcal{M}_{\mathrm{mask}}$。对于被掩膜标记的像素点 $(x,y)$，在邻域窗口 $N$ 内使用中值滤波：
+\begin{equation}
+  I'(x,y) = \mathrm{median}\{I(x',y') \mid (x',y') \in N(x,y)\}.
+\end{equation}
+随后对修复图像 $I'$ 进行高斯平滑：
+\begin{equation}
+  I''(x,y)=\sum_{i=-k}^{k}\sum_{j=-k}^{k} I'(x+i,y+j)G(i,j).
+\end{equation}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figure4_radar_raw_samples.jpg}
+  \caption{广州白云机场雷达图背景移除前的样例序列。}
+  \label{fig:radar-raw}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figure5_radar_cleaned_samples.jpg}
+  \caption{背景清除与回波量化后的雷达图样例序列。}
+  \label{fig:radar-clean}
+\end{figure}
+
+\subsection{时空特征工程}
+
+特征工程决定模型性能上限。我们不仅构建传统本地化特征，还重点设计能够体现航空网络动态的创新性特征。
+
+\subsubsection{天气现象量化}
+
+机场气象报文中的天气现象字段通常是由多个简写代码组合而成的非结构化字符串，用于描述当前天气状况，例如 \icode{TSRA} 或 \icode{SHFG}。表 \ref{tab:weather-code} 汇总了论文中使用的核心天气现象代码。
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{llll}
+\toprule
+强度类别 & 描述符 & 降水现象 & 视程障碍 \\
+\midrule
+轻微、小 & MI/BC & DZ 毛毛雨 & BR 轻雾 \\
+中等 & PR/DR & RA 雨, SN 雪 & FG 雾, FU 烟 \\
+强、大 & BL/SH & SG 米雪, IC 冰针, PE 冰粒 & VA 火山灰, DU 浮尘 \\
+附近/特殊 & TS/FZ & GR 冰雹, GS 小冰粒 & SA 沙, HZ 霾 \\
+\bottomrule
+\end{tabular}
+\caption{天气现象字段简写代码与量化类别。}
+\label{tab:weather-code}
+\end{table}
+
+由于描述符并非强制存在，本文使用字符串匹配逻辑，优先匹配最长描述符前缀，将其分解为描述符（如 \icode{TS}, \icode{SH}）与现象本体（如 \icode{RA}, \icode{FG}）。本文重点关注降水类现象集合 $\mathcal{P}$ 和视程障碍类现象集合 $\mathcal{V}$：
+\begin{equation}
+  \mathcal{P}=\{\mathrm{DZ},\mathrm{RA},\mathrm{SN},\mathrm{SG},\mathrm{IC},\mathrm{PE},\mathrm{GR},\mathrm{GS}\},
+\end{equation}
+\begin{equation}
+  \mathcal{V}=\{\mathrm{BR},\mathrm{FG},\mathrm{FU},\mathrm{VA},\mathrm{DU},\mathrm{SA},\mathrm{HZ}\}.
+\end{equation}
+描述符 $d$ 的严重程度评分定义为
+\begin{equation}
+  s(d)=
+  \begin{cases}
+    1, & d=\varnothing,\\
+    2, & d\in\{\mathrm{MI},\mathrm{BC}\},\\
+    3, & d\in\{\mathrm{PR},\mathrm{DR}\},\\
+    4, & d\in\{\mathrm{BL},\mathrm{SH}\},\\
+    5, & d\in\{\mathrm{TS},\mathrm{FZ}\}.
+  \end{cases}
+\end{equation}
+对于降水类现象，将所有匹配描述符评分取均值，得到降水强度特征：
+\begin{equation}
+  r =
+  \begin{cases}
+    \frac{1}{|\mathcal{D}_P|}\sum_{d\in\mathcal{D}_P}s(d), & |\mathcal{D}_P|>0,\\
+    0, & \mathrm{otherwise}.
+  \end{cases}
+\end{equation}
+视程障碍得分同理计算，记为 $v$。最终分别形成 \icode{rain\_Phenomenon} 和 \icode{sight\_Phenomenon} 两类特征。
+
+\subsubsection{航班运行流量统计}
+
+我们以小时为统计单位，设第 $t$ 小时时间段为 $[t,t+1)$，机场四字码为 $a$，分别统计每日 07:00 至 23:00 的计划/实际出港流量、计划/实际进港流量和总流量。出港流量定义为该小时内出港机场为 $a$ 且出港时间在窗口内的航班数量：
+\begin{equation}
+  D_{a,t}=\sum_{i=1}^{N}\indicator\{o_i=a \land T_i^{dep}\in[t,t+1)\}.
+\end{equation}
+进港流量定义为该小时内进港机场为 $a$ 且进港时间在窗口内的航班数量：
+\begin{equation}
+  A_{a,t}=\sum_{i=1}^{N}\indicator\{d_i=a \land T_i^{arr}\in[t,t+1)\}.
+\end{equation}
+总流量为起飞与落地总数之和：
+\begin{equation}
+  C_{a,t}=D_{a,t}+A_{a,t}.
+\end{equation}
+为排除机场临时关闭或数据异常时间段，本文排除所有 $C_{a,t}\le 2$ 的小时段：
+\begin{equation}
+  m_{a,t}=
+  \begin{cases}
+    1, & C_{a,t}>2,\\
+    0, & \mathrm{otherwise}.
+  \end{cases}
+\end{equation}
+仅对满足 $m_{a,t}=1$ 的时间段进行建模与评估。
+
+\subsubsection{网络流特征构建}
+
+单个机场的流量并非孤立事件，而是航空网络中的节点状态。其运行状态深受网络中其他相关节点影响\citep{ref53Gui2019FlightDelay,ref36Gui2020TrafficFlow}。例如，计划飞往广州的航班若在始发机场出现延误，则会导致广州机场的进港流量低于预期。为捕捉这种网络关联效应，本文借鉴航路交通流思想，构建上游与下游特征。
+
+\paragraph{上游平均出港延误}
+该特征计算所有计划在小时 $t$ 到达机场 $a$ 的航班，在各自始发机场的平均出港延误分钟数。设 $\mathcal{F}^{in}_{a,t}$ 为所有计划在 $t$ 时段内到达机场 $a$ 的航班集合，则
+\begin{equation}
+  U^{dep}_{a,t}=
+  \frac{1}{|\mathcal{F}^{in}_{a,t}|}
+  \sum_{i\in\mathcal{F}^{in}_{a,t}}
+  \left(T_{i}^{dep,act}-T_{i}^{dep,plan}\right).
+\end{equation}
+该值越高，表示进港流量面临越大的延误压力。
+
+\paragraph{上游取消率}
+该特征计算所有计划在小时 $t$ 到达机场 $a$ 的航班中，被取消航班所占比例：
+\begin{equation}
+  U^{cancel}_{a,t}=
+  \frac{1}{|\mathcal{F}^{in}_{a,t}|}
+  \sum_{i\in\mathcal{F}^{in}_{a,t}}\indicator\{i\ \mathrm{is\ cancelled}\}.
+\end{equation}
+该值越高，预示实际到达航班数将显著少于计划数。
+
+\paragraph{下游平均到港延误}
+下游特征量化当前小时 $t$ 计划从本场出发航班的目的地机场状态。它可以作为目的地机场拥堵或接收能力下降的代理指标，从而反向影响本场出港流量。设 $\mathcal{D}_{a,t}$ 为计划从机场 $a$ 出发航班的目的地机场集合，$\mathcal{F}^{arr}_{b,t-1}$ 为 $t-1$ 时段实际到达机场 $b$ 的航班集合，则
+\begin{equation}
+  V^{arr}_{a,t}=
+  \frac{1}{|\mathcal{D}_{a,t}|}
+  \sum_{b\in\mathcal{D}_{a,t}}
+  \frac{1}{|\mathcal{F}^{arr}_{b,t-1}|}
+  \sum_{k\in\mathcal{F}^{arr}_{b,t-1}}
+  \left(T_{k}^{arr,act}-T_{k}^{arr,plan}\right).
+\end{equation}
+使用前一小时数据是为了确保预测 $t$ 时刻时该信息已知。
+
+\subsubsection{数据整合与特征构建}
+
+为实现对广州白云机场航班流量的精准预测，本文基于多源异构数据进行统一整合与规范化处理，按小时粒度对齐气象、计划流量与实际运行流量信息。最终输入模型的数据表中，每一行代表某机场某一小时时刻的数据。核心字段如表 \ref{tab:features} 所示。
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+字段名 & 含义 \\
+\midrule
+\icode{datetime} & 小时时间戳 \\
+\icode{airport\_ICAO} & 机场四字码 \\
+\icode{Wind\_Direction\_Degrees}, \icode{Wind\_Speed\_Knots}, \icode{Wind\_Gust\_Knots} & 地面风向、平均风速和阵风风速 \\
+\icode{Visibility\_Meters}, \icode{Temperature\_Celsius}, \icode{Dewpoint\_Celsius}, \icode{Pressure\_hPa} & 能见度、温度、露点和海平面气压 \\
+\icode{rain\_Phenomenon}, \icode{sight\_Phenomenon} & 降水现象指标与视程障碍指标 \\
+\icode{planned\_dep}, \icode{planned\_arr} & 计划离港与计划进港航班数量 \\
+\icode{actual\_dep}, \icode{actual\_arr} & 实际离港与实际进港航班数量 \\
+\icode{upstream\_avg\_dep\_delay} & 所有计划在本小时到达该机场的航班，在始发机场的平均出港延误 \\
+\icode{upstream\_cancellation\_rate} & 所有计划在本小时到达该机场的航班中，被取消的比例 \\
+\icode{downstream\_avg\_arr\_delay} & 所有计划在本小时从该机场出发的航班，其目的地机场在前一小时的平均到港延误 \\
+\icode{lag\_1hr\_actual\_dep}, \icode{lag\_1hr\_actual\_arr} & 该机场前一小时实际离港与实际进港数量 \\
+\icode{lag\_1hr\_planned\_dep}, \icode{lag\_1hr\_planned\_arr} & 该机场前一小时计划离港与计划进港数量 \\
+\icode{planned\_traffic\_count}, \icode{actual\_traffic\_count} & 计划总流量与实际总流量 \\
+\bottomrule
+\end{tabularx}
+\caption{输入模型数据表字段说明。}
+\label{tab:features}
+\end{table*}
+
+最终特征表包含 111,706 条记录、29 个机场和 28 个字段。核心字段覆盖天气特征、计划/实际流量、网络流特征、小时与星期特征以及 1 小时滞后特征。
+
+\subsection{模型构建与训练}
+
+\subsubsection{模型选择}
+
+项目初期尝试了多种深度学习模型，但受数据规模限制，模型普遍存在学习效果不佳、预测结果趋于平均值的问题。借鉴相关研究成果\citep{ref19GFG2023LightGBM,ref20Ibrahim2023LGBM,ref21Wikipedia2024LightGBM}，我们最终选择在表格数据上表现鲁棒的 LightGBM（Light Gradient Boosting Machine）作为预测工具\citep{ref22Ke2017LightGBM}。
+
+为提升预测针对性，本方案采用分离预测策略：不构建单一模型预测总流量，而是分别为离港和进港流量训练两个独立模型。理论依据在于，影响离港和进港的因素存在差异：离港流量更多受本场天气、下游机场状态等因素影响；进港流量更依赖上游机场运行状态。分离建模使每个模型更专注于学习与其预测目标相关的特征组合。
+
+\subsubsection{模型原理}
+
+LightGBM 是梯度提升决策树（Gradient Boosting Decision Tree, GBDT）框架。GBDT 通过迭代方式构建一系列决策树，每棵新树用于修正前面所有树的预测残差。模型最终预测结果为所有树预测值之和：
+\begin{equation}
+  \hat{y}(x)=\sum_{k=1}^{K} f_k(x),
+\end{equation}
+其中 $K$ 为树数量，$f_k$ 为第 $k$ 棵决策树。
+
+相对于传统 GBDT，LightGBM 通过三类技术提升性能。第一，基于梯度的单边采样（Gradient-based One-Side Sampling, GOSS）保留梯度较大的样本，并随机丢弃部分梯度较小样本，在不显著牺牲精度的情况下提升训练速度。第二，互斥特征捆绑（Exclusive Feature Bundling, EFB）将稀疏数据中通常不会同时取非零值的特征捆绑，以减少特征维度。第三，LightGBM 能直接处理类别特征，例如本研究中的 \icode{airport\_ICAO}，无需繁琐独热编码。
+
+\subsubsection{超参数调优}
+
+为最大化模型性能，我们采用 Optuna 对模型超参数进行自动调优。相比传统网格搜索和随机搜索，Optuna 能够根据历史试验结果更智能地选择下一组参数组合。我们为离港和进港模型分别进行了 50 轮独立调优，主要搜索空间如表 \ref{tab:hparams} 所示。
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lll}
+\toprule
+超参数 & 搜索范围 & 描述 \\
+\midrule
+\icode{learning\_rate} & [0.001, 0.2] & 学习率 \\
+\icode{num\_leaves} & [20, 300] & 最大叶子节点数 \\
+\icode{max\_depth} & [4, 16] & 树最大深度 \\
+\icode{subsample} & [0.6, 1.0] & 样本采样比例 \\
+\icode{colsample\_bytree} & [0.6, 1.0] & 特征采样比例 \\
+\icode{min\_child\_samples} & [5, 100] & 叶节点最少样本数 \\
+\bottomrule
+\end{tabular}
+\caption{LightGBM 超参数搜索空间。}
+\label{tab:hparams}
+\end{table}
+
+经过 50 轮智能搜索，Optuna 分别为离港和进港模型找到最优超参数组合。离港模型在验证集上的最佳 MAE 为 0.1927，代表性参数为 \icode{learning\_rate=0.163}、\icode{num\_leaves=195}、\icode{max\_depth=10}；进港模型最佳 MAE 为 0.1534，代表性参数为 \icode{learning\_rate=0.074}、\icode{num\_leaves=202}、\icode{max\_depth=12}。随后使用这两组最佳参数在全部训练数据上训练最终离港和进港预测模型，并保存用于评估。
+
+\section{一体化航班运行仿真与恢复}
+
+获得流量预测后，下一步是将其转化为对未来运行态势的理解，并在识别潜在问题时启动优化决策流程。本章介绍连接预测与恢复的仿真推演模块，以及用于解决中断问题的协同恢复模型。
+
+\subsection{基于离散事件仿真的航班态势推演}
+
+本框架中的态势推演模块以离散事件仿真（Discrete-Event Simulation, DES）为核心。DES 是模拟复杂动态系统的经典方法，尤其适合对机场、航路等资源竞争型系统进行建模\citep{ref18Lee2003SimairA,ref23Lee2003SimairB,ref24Lee2003SimairC}。
+
+在该模块中，由 LightGBM 模型生成的未来 24 小时小时级进出港流量预测值作为核心输入。仿真引擎将预测流量（需求）与机场计划容量（跑道、停机位等供给）进行匹配。仿真过程以事件为驱动，在时间轴上逐步推进；通过模拟大量航班实体对有限资源的请求、排队和使用过程，动态推演未来不同时间点的系统状态，包括等待起飞和等待降落队列长度、单个航班预计延误时长，以及关键资源利用率和饱和度。
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=.88\textwidth]{figure1_system_architecture.png}
+  \caption{预测、推演与恢复优化一体化系统架构。系统由输入层、预测层、仿真层和输出/决策层组成。}
+  \label{fig:architecture}
+\end{figure*}
+
+\subsubsection{系统架构}
+
+系统集成多个组件，如图 \ref{fig:architecture} 所示。输入层接收航班计划、天气预报、机场容量和当前运行状态；预测层执行基于 LightGBM 的容量预测与高级特征工程；仿真层进行 24 小时时间步进仿真，包含延误传播和场景生成；输出层形成综合航班状态预测、延误分析和性能报告。
+
+\subsubsection{混合预测策略}
+
+系统采用混合预测方法，结合三种互补预测方式。其合成形式为
+\begin{equation}
+  d = \alpha d_{\mathrm{model}} + \beta d_{\mathrm{capacity}} + \gamma d_{\mathrm{history}},
+\end{equation}
+其中 $d_{\mathrm{model}}$ 表示模型预测结果，$d_{\mathrm{capacity}}$ 表示容量约束结果，$d_{\mathrm{history}}$ 表示历史模式估计。基准权重为 $\alpha=0.5$、$\beta=0.3$、$\gamma=0.2$，并根据运行条件进行场景自适应调整。
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=.86\linewidth]{figure3_strategy_composition.png}
+  \caption{混合预测策略组成：模型预测、容量约束和历史模式共同驱动仿真推演。}
+  \label{fig:hybrid-strategy}
+\end{figure}
+
+多方法继承体现在四点。第一，50\% 模型预测使用 23 个特征和 111,706 条训练记录的 LightGBM 容量预测。第二，30\% 容量约束关注实时机场容量限制和瓶颈分析。第三，20\% 历史模式刻画基于时段的运行规律和季节性变化。第四，动态权重根据运行条件进行场景自适应调整。
+
+技术创新包括：小时级精度的 24 小时时间步进仿真；35 架次/秒以上的实时处理能力；支持正常运行、机场关闭和大面积取消等多场景；综合延误链分析与预测；支持 5000 架次以上的模块化扩展架构。这种推演能力使航空公司决策者能够从被动应对转为主动管理。当仿真结果显示未来某个时段出现严重需求-容量失衡时，系统自动触发预警，并启动协同恢复优化模型\citep{ref01CompetitionPlan}。
+
+\subsection{基于混合整数规划的协同恢复}
+
+当中断不可避免时，核心问题转变为如何通过调整航班计划最小化中断负面影响。本文聚焦最关键的瓶颈资源：跑道，设计用于优化离港航班起飞顺序的数学模型。
+
+\subsubsection{模型设计}
+
+考虑一组计划在相近时间起飞的航班，目标是调整其离港起飞时间，满足安全间隔限制，并最小化所有航班相对于原推演时间的总延误。设航班集合为 $\mathcal{F}$，$r_i$ 表示航班 $i$ 的推演起飞时间（以秒计），$s_i\ge0$ 表示航班 $i$ 的优化起飞时间，$x_{ij}\in\{0,1\}$ 表示航班 $i$ 是否先于航班 $j$ 起飞。
+
+目标函数为
+\begin{equation}
+  \min \sum_{i\in\mathcal{F}}(s_i-r_i)+\sum_{i\in\mathcal{F}}\epsilon_i,
+  \label{eq:milp-objective}
+\end{equation}
+其中 $\epsilon_i$ 是基于航班号哈希生成的小扰动，目的是在存在等价解时打破对称性，提升求解稳定性。
+
+不提前起飞约束为
+\begin{equation}
+  s_i \ge r_i,\quad \forall i\in\mathcal{F}.
+  \label{eq:not-earlier}
+\end{equation}
+对潜在冲突航班对 $(i,j)$ 加入安全间隔约束：
+\begin{align}
+  s_j-s_i &\ge \sep - M(1-x_{ij}), \\
+  s_i-s_j &\ge \sep - Mx_{ij},
+  \label{eq:safety-gap}
+\end{align}
+其中 $M$ 为足够大的常数，$\sep$ 为最小起飞间隔。上述约束确保任意冲突对中只有一个先后顺序成立。
+
+\subsubsection{模型求解原理}
+
+任务本质是在满足最小起飞间隔的前提下确定所有航班起飞时刻与先后顺序，使总延误最小。令基准时间 $t_0=\min_i r_i$，每个航班最早可起飞时刻为
+\begin{equation}
+  a_i = r_i - t_0.
+\end{equation}
+决策变量 $S_i=s_i-t_0$ 表示相对 $t_0$ 的实际起飞时刻。由于不允许早于推演时刻起飞，$S_i\ge a_i$。目标函数等价为
+\begin{equation}
+  \min \sum_i(S_i-a_i)
+  = \min \sum_i S_i - \sum_i a_i.
+\end{equation}
+由于 $\sum_i a_i$ 为常数，最小化总延误等价于最小化 $\sum_i S_i$。这与经典单机调度问题同构，属于 NP-hard 问题，因此实际中需要 MILP 与启发式/分解技术结合。
+
+单跑道资源与安全约束可表示为任意两航班 $i,j$ 的先后次序满足
+\begin{equation}
+  S_j\ge S_i+\sep \quad \mathrm{or}\quad S_i\ge S_j+\sep.
+\end{equation}
+为线性化该逻辑“或”约束，引入二元变量 $x_{ij}$。当 $x_{ij}=1$ 时，约束退化为 $i$ 先于 $j$；当 $x_{ij}=0$ 时，通过另一条约束保证 $j$ 先于 $i$。时间不等式自动消除循环排序：一旦形成 $i\prec j\prec k\prec i$ 的闭环，时间链加总会产生 $S_i\ge S_i+3\sep$ 的矛盾，故无需额外 MTZ 型消环约束。
+
+\subsubsection{约束规模控制与冲突对生成}
+
+全对 $O(n^2)$ 的顺序变量和约束在大规模实例中计算成本极高。工程实现采用冲突对筛选：仅对初始时间差小于安全间隔的航班对引入 $x_{ij}$ 与大-M 约束，从而把约束数量压缩为 $O(m)$，其中 $m\ll n^2$。这种做法提升效率，但也带来漏约束风险。由于我们强制 $S_i\ge a_i$，航班只能延迟不能提前，初始时刻相距较远的航班在优化后仍可能被拉近；若该对未建约束，模型无法感知潜在冲突。
+
+为保证完备性，可采用三种途径。第一，全对建模最保守，但规模过大。第二，构造鲁棒冲突集，为每个航班设置最大可延迟上界 $\Delta_i^{max}$，对满足
+\begin{equation}
+  |a_i-a_j| < \sep+\Delta_i^{max}+\Delta_j^{max}
+\end{equation}
+的航班对建约束。第三，采用外层惰性约束或迭代加切策略：先用精简冲突集求解，检查解中是否出现未覆盖的间隔违规，对违规对补充约束并重新求解，直到无违规或达到时限。第三种是工业界常用的约束生成策略，能够在保证正确性的同时控制规模。当前代码采用初始近邻简化，后续可按鲁棒冲突集或迭代加约束完善。
+
+\subsubsection{大-M 收紧与变量界定}
+
+大-M 过大会导致线性松弛过于宽松，分支定界效率下降；过小则可能裁剪可行域。更好的做法是设置成对上界：
+\begin{equation}
+  M_{ij}=U_i-L_j+\sep,
+\end{equation}
+其中 $L_i=a_i$，$U_i=a_i+\Delta_i^{max}$。由此可将约束收紧为
+\begin{equation}
+  S_j-S_i+M_{ij}(1-x_{ij}) \ge \sep.
+\end{equation}
+若没有可靠的单航班延迟上界，可使用本批次最早推演到最晚推演时间加缓冲构造全局时间窗。进一步收紧策略包括对每个航班添加 $S_i\le a_i+\Delta_i^{max}$，并利用时间窗隐含次序固定部分二元变量，从而减少分支规模。
+
+\subsubsection{求解器机制与松弛性质}
+
+CBC 等 MILP 求解器采用分支-切割（Branch-and-Cut）框架。求解器首先求解线性松弛，得到最优下界；随后选择分数二元变量进行分支，递归搜索子问题；同时动态添加 Gomory 割等割平面收紧可行域；并用启发式 rounding 等方法寻找可行整数解提供上界；最终不断缩小上下界差距，直至收敛或达到时间限制。在本问题中，大-M 线性化是主要松弛来源，收紧 $M$ 并添加边界和蕴含约束对搜索效率影响显著\citep{ref25Quimper2006Interdistance,ref26Malik2016Runway,ref27Number2023BigMA,ref28Number2023BigMB,ref29Richards2005MIP}。
+
+\subsubsection{分批与滚动时域分解}
+
+面对大规模实例（如 $n>200$），系统采用按时间排序后分批求解，批量大小为 $B$。每批只包含临近时刻的航班，结合延迟上界可视为局部时间窗子问题；批次之间通过边界条件衔接：后一批的最早解必须不早于前一批最后解加安全间隔，若不足则整体平移后一批。
+
+为减小批间切割引起的次优性，可采用滚动时域（Receding Horizon）策略。相邻批次之间保留重叠窗口，在共同优化后仅冻结前半段输出。这样既保留局部最优，又缓解跨批耦合。
+
+\subsubsection{可行性与质量保障机制}
+
+系统的可行性与质量保障包括三类机制。第一，外层可行性检查：解出后按起飞时刻排序，线性扫描相邻航班间隔是否不小于 $\sep$。若发现违规，可将该对加入约束集重新求解，或对违规批次整体平移/局部微调。第二，热启动与启发式初解：按 $a_i$ 从小到大顺排，并贪心挤压到安全间隔，得到零一可行初解；将其作为求解器 warm start 可以缩短收敛时间。第三，两阶段/分层目标：先最小化最大延误以提升公平性，再在该上界约束下最小化总延误，避免极端推迟单个航班。
+
+\subsubsection{复杂度、边界情形与扩展}
+
+由于单机调度问题为 NP-hard，不能指望对任意大规模实例在严格时限内求得全局最优；合适的分解、收紧与启发式才是工程解法。边界情形上，若 $\sep=0$ 且允许并行，模型退化为独立延误最小化；若 $\sep$ 很大，次序变量趋于按初始时间排序。扩展方向包括：引入跑道指派变量处理多跑道容量；加入机位、滑行道等地面资源冲突图约束；增加连接航班、机组联动和旅客中转约束，形成更完整的一体化恢复模型\citep{ref30Peng2024Benders,ref31Papadakos2004IntegratedB}。
+
+\subsubsection{与代码实现的对应关系}
+
+代码中的 \icode{start\_time[f]} 对应 $S_i$，\icode{x[f1][f2]} 对应 $x_{ij}$；目标项 \icode{start\_time[f] - initial\_start\_time[f] + perturbation} 对应 $(S_i-r_i)+\epsilon_i$；不提前约束 \icode{start\_time[f] >= initial\_start\_time[f]} 对应 $S_i\ge r_i$；当前 \icode{M = (max-min)+min\_sep} 可改为成对 $M_{ij}$；当前仅初始近邻建约束存在漏约束风险，建议采用鲁棒冲突集或迭代加约束；\icode{solve\_in\_batches} 是滚动窗口的简化版，建议加入重叠窗口与 warm start 以提升质量与速度。
+
+通过上述策略，我们将一个理论上难以处理的 NP-hard 问题，转化为在实际运营场景中可于分钟级别内求得高质量解的优化工具。若进一步与机组、旅客约束耦合，该模型可成为一体化协同恢复模型的求解内核。
+
+\section{实验与性能评估}
+
+本章展示对一体化框架的性能评估，包括流量预测模型准确性、仿真推演系统性能和恢复优化模型效能。
+
+\subsection{实验设置}
+
+实验基于中国南方航空公司提供的真实运行数据集。该数据集涵盖 2025 年 5 月一个完整日历月的运营情况，涉及超过 700 架飞机的航班计划、实际运行记录、脱敏旅客行程，以及配套全球气象数据\citep{ref01CompetitionPlan}。我们将 2025 年 5 月 1 日至 25 日作为训练集，5 月 26 日至 31 日作为测试集，用以评估模型泛化能力。
+
+评估指标严格遵循比赛方案。预测模型评估包括平均偏差率和每日高偏差时段数。平均偏差率计算预测流量与实际流量差异的相对百分比：
+\begin{equation}
+  \mathrm{DeviationRate}=
+  \frac{|\hat{y}_{a,t}-y_{a,t}|}{\max(y_{a,t},1)}.
+\end{equation}
+目标是小于等于 10\%。每日高偏差时段数统计测试集中每一天 07:00--23:00 偏差率超过 15\% 的小时数，目标是小于等于 2 个/天。恢复模型评估包括优化前后总延误减少量和求解计算效率。
+
+\subsection{流量预测模型性能}
+
+我们将训练好的全局模型应用于广州白云国际机场（ZGGG）的测试数据，分别对离港、进港和合成后的总流量进行评估。结果如表 \ref{tab:traffic-result} 所示。
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+评估类型 & 平均偏差率 & 达标情况 \\
+\midrule
+离港流量 & 13.90\% & 不达标 \\
+进港流量 & 13.37\% & 不达标 \\
+总流量 & 8.71\% & 达标 \\
+\bottomrule
+\end{tabular}
+\caption{ZGGG 机场流量预测模型性能评估。}
+\label{tab:traffic-result}
+\end{table}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=.94\textwidth]{figure6_zggg_total_flow_prediction.jpg}\\[0.3em]
+  \includegraphics[width=.94\textwidth]{figure7_zggg_departure_flow_prediction.jpg}\\[0.3em]
+  \includegraphics[width=.94\textwidth]{figure8_zggg_arrival_flow_prediction.jpg}
+  \caption{ZGGG 机场测试集流量预测曲线：总流量、离港流量和进港流量。}
+  \label{fig:zggg-prediction}
+\end{figure*}
+
+结果显示，合成后的总流量预测模型表现优异，平均偏差率为 8.71\%，达到小于 10\% 的考核目标。这证明分离建模再整合策略以及网络流特征的有效性，模型整体上能够把握机场流量规模。尽管离港和进港模型单独表现略高于阈值，但它们的预测误差在合成总流量时存在一定相互抵消效应，从而使总体预测更稳健。
+
+然而，模型在每日高偏差时段数这一指标上未能达标。这表明，虽然模型对平稳状态下的流量预测准确，但在处理突发天气、空管指令等导致的流量剧烈波动时，预测能力仍有不足。该局限揭示了未来研究方向，即增强模型对极端事件和计划外扰动的捕捉能力。
+
+\subsection{仿真推演系统测试}
+
+系统通过三种核心运行场景进行验证，使用多达 5000 架次的大规模仿真。场景包括：正常运行，即 150 架次基线条件，代表典型日常运行；突发停止起降，即 5000 架次危机场景，模拟恶劣天气导致跑道关闭；大面积取消，即 5000 架次紧急场景，模拟极端天气下的大面积运行中断。表 \ref{tab:simulation-result} 给出核心结果。
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+场景 & 航班数 & 延误率 & 平均延误 & 处理时间 \\
+\midrule
+正常运行 & 150 & 18.0\% & 51.6 分钟 & 1.47 秒 \\
+突发停止起降 & 5000 & 92.04\% & 168.4 分钟 & 144.03 秒 \\
+大面积取消 & 5000 & 91.78\% & 139.5 分钟 & 139.25 秒 \\
+\bottomrule
+\end{tabular}
+\caption{24 小时仿真推演多场景性能评估。}
+\label{tab:simulation-result}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figure2_scenario_comparison.png}
+  \caption{多场景核心性能对比。}
+  \label{fig:scenario-comparison}
+\end{figure}
+
+系统展现出较好的计算性能：所有场景平均处理速度超过 35 架次/秒；大规模场景中可处理 5000 架次航班；正常运行场景实现亚秒级响应；批处理和内存控制保持稳定。混合预测策略在不同运行条件下具有较好区分能力：正常运行 18.0\% 延误率与真实基线运行匹配；突发停止起降 92.04\% 延误率反映严重中断影响；大面积取消 91.78\% 延误率体现系统对极端事件的敏感性。仿真结果呈现真实运行特征，包括不同场景下平均延误从 51.6 到 168.4 分钟的分布差异，以及航班量增加 33 倍后仍保持可接受处理质量。
+
+\subsection{恢复优化模型效能}
+
+为验证恢复优化模型的实际效果和计算效率，我们进行了一个案例研究：模拟突发雷雨导致某机场跑道容量在未来 2 小时内降低 50\%。态势推演模块预测将出现大量航班积压延误。随后，将该批次待飞航班（例如 50 个航班）输入 MILP 恢复模型进行优化。结果如表 \ref{tab:recovery-result} 所示。
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+指标 & 优化前 & 优化后 & 改善率 \\
+\midrule
+批次内航班数 & 50 & 50 & -- \\
+总延误时间 & 1250 分钟 & 875 分钟 & 30\% \\
+最大单航班延误 & 95 分钟 & 60 分钟 & 36.8\% \\
+安全间隔违规数 & 0 & 0 & -- \\
+计算时间 & -- & 45 秒 & -- \\
+\bottomrule
+\end{tabular}
+\caption{跑道调度优化案例研究结果。}
+\label{tab:recovery-result}
+\end{table}
+
+案例研究展示了恢复模型的价值。通过对起飞顺序的智能重排，模型将批次内总延误时间减少 30\%，同时显著降低最大单航班延误，提升运行公平性。对于包含 50 个航班、具有 $O(50^2)$ 潜在决策复杂度的 NP-hard 问题，模型凭借约束生成和分解技术，在 45 秒内找到高质量解，说明其计算效率可支撑航空公司准实时决策需求。
+
+\section{讨论}
+
+本节结合实验结果，围绕比赛方案强调的创新性、科学性和实用性进行综合评述，并讨论模型局限性。
+
+\subsection{对照评估标准的综合分析}
+
+\paragraph{创新性}
+本研究的创新性体现在两个层面。第一是理念创新：我们将预测、推演与恢复三个环节构建为逻辑闭环的准数字孪生框架。这一框架超越传统单点工具模式，为航空公司提供全局化、前瞻性的运营管理范式。它不仅预测未来，还能推演后果并优化对策，实现从数据到洞察再到决策的完整价值链。第二是技术创新：在预测模型中，突破传统模型仅关注本地因素的局限，设计并验证网络流特征。这一方法解决了如何让机器学习模型感知航空网络延误传播动力学的问题。
+
+\paragraph{科学性}
+本研究的科学性贯穿数据处理、模型构建和算法设计全过程。预测部分基于实证结果选择 LightGBM，而非盲目追随深度学习热点；恢复部分将跑道调度问题刻画为经典 NP-hard 调度模型，并应用大-M 线性化、约束生成和分解算法构建求解方案。数据处理方面，针对气象报文、雷达图像等多源异构数据，设计了可复现的清洗、解析和量化流程，特别是雷达图像的背景移除和特征修复，确保输入数据质量。算法设计方面，使用 Optuna 对超参数系统寻优，并公开搜索空间与结果；恢复模型求解策略兼顾理论最优性和计算可行性。
+
+\paragraph{实用性}
+本框架围绕航空公司实际运营痛点，具有较强应用价值。系统直接面向航班延误后如何快速恢复、如何精准预测流量等一线问题。输出结果包括未来 24 小时流量预测曲线、潜在拥堵时段预警和优化后的航班起飞序列，可被 AOCC 签派员和决策者使用。预测结果以直观流量曲线呈现，恢复方案以明确航班时刻表给出，便于理解和执行。模型均采用模块化设计，预测模块可加入航路限制等更多特征，恢复模块可扩展停机位、机组限制等约束，以适应不同规模航空公司的需求。
+
+\subsection{局限性与模型诊断}
+
+任何模型都是对现实世界的简化，承认并理解局限性是科学研究的重要组成部分。
+
+首先，预测模型在处理流量剧烈波动时表现不足。实验结果显示，模型在每日高偏差时段数指标上未能达标。这说明当出现计划外重大事件（如临时空域活动、机场突发关闭）时，模型预测精度会下降。原因可能是当前特征集尚未完全捕捉所有导致突变的关键驱动因素，也可能是基于历史数据的监督学习范式难以预测从未见过的黑天鹅事件。
+
+其次，恢复模型目前仅聚焦跑道资源优化。完整航班中断恢复方案需要协同考虑飞机、机组和旅客三类资源\citep{ref02Su2021ADM,ref14Hassan2021ADM}。例如，调整一个航班的起飞时间会影响执飞飞机后续任务（飞机路径约束）、机组执勤时间（机组排班约束）以及旅客中转（旅客行程约束）。当前 MILP 模型尚未包含这些复杂耦合约束，因此其给出的解是简化问题下的局部最优。实现真正的一体化协同恢复，仍是业界和学界共同面临的挑战。
+
+\section{结论与未来工作}
+
+本文设计、实现并验证了一个用于航空公司运营管理的一体化智能决策框架。该框架通过网络感知 LightGBM 模型实现机场流量预测，利用离散事件仿真引擎推演未来运行态势，并借助可扩展 MILP 模型在中断发生时进行恢复优化。实验表明，该框架在真实数据上具有可行性：总流量预测平均偏差率达到 8.71\%，满足总流量小于 10\% 的考核目标；仿真推演系统支持 5000 架次级别多场景分析；恢复优化模型能够在准实时范围内生成跑道起飞序列调整方案。
+
+基于当前成果与局限，未来工作包括三个方向。第一，探索更先进的预测模型，例如图神经网络（Graph Neural Networks, GNNs），以端到端学习航空网络中的时空依赖关系，替代当前手工设计的网络流特征，并提升突发事件预测能力\citep{ref32Franco2025GNN}。第二，构建完全一体化的恢复模型，将飞机、机组和旅客恢复整合到同一优化模型中。这需要处理更复杂约束和更庞大的决策空间，可能需要列生成、Benders 分解或高效启发式算法\citep{ref13Hu2024ADMReview,ref15Papadakos2004IntegratedA,ref30Peng2024Benders}。第三，引入强化学习进行动态决策。航班中断管理本质上是动态、序列化的决策过程，可探索训练智能体根据实时变化的运行环境持续做出恢复决策\citep{ref33Singh2019RL,ref34Crespo2012RL,ref35Murthy2025RL,ref52Ribeiro2022RL}。
+
+\section*{作品集版本说明}
+
+本文为挑战杯项目论文的 TeX 重构版本，保留原论文主要正文、公式、图表、实验结果和参考文献，并将原先手工编号引用改为 BibTeX 管理。公开仓库中不包含原始运营数据、大体积特征表、模型权重和可能涉及合规风险的原始材料；恢复优化模块应理解为跑道/离港队列优化原型，而非完整飞机--机组--旅客协同恢复系统。
+
+\nocite{*}
+\bibliography{references}
+
+\end{document}

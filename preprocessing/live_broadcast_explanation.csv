@@ -1,0 +1,25 @@
+英文标题,中文标题,中文注释
+Report_ID,报文唯一标识,原始报文的唯一标识符。
+Is_Corrected,是否修正报文,标识报文是否为修正报文（1表示是，0表示否）。
+Report_Datetime_UTC,报文时间 (UTC),报文中解析出的观测时间。格式为xx-xx-xx，即日期-小时-分钟。
+Report_Type,报文类型,METAR 或 SPECI。读取时读取数据前5个字符即可判断。
+Station_ICAO,站点ICAO代码,发布报文的气象站或航班站ICAO代码，这一列可以忽略。
+Wind_Direction_Degrees,风向 (度),真北方向为0，顺时针，弧度制。即值≈3.14时风向指向正南。
+Wind_Speed_Knots,风速 (节),风速，单位为节。
+Wind_Gust_Knots,阵风 (节),阵风风速，单位为节。
+Visibility_Meters,能见度 (米),主导能见度，能见度（米）＝9999时，设置值为1.0；否则将该数值/10000.若没有给出数据，则标为-1
+RVR_Raw,跑道视程原始数据,原始报文中的跑道视程RVR数据段数值。若未给出，则标为-1
+Weather_Phenomena,天气现象,报文中的现在天气现象（组合）。若未给出，则标为NaN.若给出，具体字符含义参照文档。
+Temperature_Celsius,温度 (摄氏度),气温，单位为摄氏度。
+Dewpoint_Celsius,露点 (摄氏度),露点温度，单位为摄氏度。
+Pressure_hPa,气压 (百帕),修正海平面气压 QNH，单位为百帕。
+Raw_Report_Content,原始报文内容,原始 METAR/SPECI 报文的完整文本。
+Cloud_Layer_1_Amount,第1层云量,"云量描述，例如FEW,SCT,BKN,OVC，具体含义参照文档。若未给出，标为NaN"
+Cloud_Layer_1_Height,第1层云高,云层的云高（单位：百英尺）。
+Cloud_Layer_1_Type,第1层云状,"云状描述，例如CB,TCU。若无则为NaN，具体含义参照文档。"
+Cloud_Layer_2_Amount,第2层云量,"云量描述，例如FEW,SCT,BKN,OVC。"
+Cloud_Layer_2_Height,第2层云高,云层的云高（单位：百英尺）。
+Cloud_Layer_2_Type,第2层云状,"云状描述，例如CB,TCU。若无则为NaN。"
+Cloud_Layer_3_Amount,第3层云量,"云量描述，例如FEW,SCT,BKN,OVC。"
+Cloud_Layer_3_Height,第3层云高,云层的云高（单位：百英尺）。
+Cloud_Layer_3_Type,第3层云状,"云状描述，例如CB,TCU。若无则为NaN。"

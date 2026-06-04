@@ -1,0 +1,7 @@
+﻿scenario,flights,avg_added_delay_minutes,max_added_delay_minutes,same_airport_gaps_under_60s
+airport_closure,5000,39.12,79.44,1891
+congestion,300,0.19,0.86,63
+mass_cancellation,5000,36.85,74.39,1916
+normal,150,0.0,0.0,12
+weather,200,0.0,0.0,18
+weather_severe,1000,0.68,3.21,239

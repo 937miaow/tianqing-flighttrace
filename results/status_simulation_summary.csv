@@ -1,0 +1,7 @@
+﻿scenario,flights,delay_rate_percent,avg_departure_delay_minutes
+airport_closure,5000,92.04,168.43
+congestion,300,67.67,62.57
+mass_cancellation,5000,91.78,139.55
+normal,150,18.67,59.63
+weather,200,50.5,37.7
+weather_severe,1000,84.6,119.25
